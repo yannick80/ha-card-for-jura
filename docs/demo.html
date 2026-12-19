@@ -1,0 +1,123 @@
+<!doctype html>
+<!-- The real cards from dist/ with mocked ha-card / ha-icon / hass. Not Home
+     Assistant itself, and no machine: brewing here is simulated.
+
+     Parameters:  ?lang=en|de   ?layout=themes|states
+     README images from the repo root:  sh docs/render-previews.sh -->
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Cards for Jura Connect – demo</title>
+<style>
+  body { margin: 0; font-family: Roboto, -apple-system, "Segoe UI", sans-serif; display: flex; flex-wrap: wrap; }
+  .theme { box-sizing: border-box; width: 380px; padding: 16px; }
+  .cell { margin-bottom: 8px; }
+  .tiles { display: flex; justify-content: space-between; }
+  .tiles > * { width: calc(50% - 4px); height: 120px; }
+  .light {
+    background: #f2f2f2; --card-background-color: #fff; --ha-card-border-color: #e0e0e0; --divider-color: #e0e0e0;
+    --primary-text-color: #212121; --secondary-text-color: #727272; --disabled-text-color: #bdbdbd;
+  }
+  .dark {
+    background: #111; --card-background-color: #1c1c1c; --ha-card-border-color: #2c2c2c; --divider-color: #3a3a3a;
+    --primary-text-color: #e1e1e1; --secondary-text-color: #9b9b9b; --disabled-text-color: #6f6f6f;
+  }
+</style>
+</head>
+<body>
+<script type="module">
+  import * as mdi from "https://cdn.jsdelivr.net/npm/@mdi/js@7.4.47/mdi.js";
+  const path = (name) => mdi[(name || "").replace(/[:-](\w)/g, (_, c) => c.toUpperCase())];
+
+  customElements.define("ha-card", class extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: "open" }).innerHTML =
+        `<style>:host{display:block;background:var(--card-background-color);border:1px solid var(--ha-card-border-color);border-radius:12px}</style><slot></slot>`;
+    }
+  });
+  window.missingIcons = [];
+  customElements.define("ha-icon", class extends HTMLElement {
+    static get observedAttributes() { return ["icon"]; }
+    attributeChangedCallback() {
+      const d = path(this.getAttribute("icon"));
+      if (!d) window.missingIcons.push(this.getAttribute("icon"));
+      this.innerHTML = `<svg viewBox="0 0 24 24" style="display:block;fill:currentColor;width:var(--mdc-icon-size,24px);height:var(--mdc-icon-size,24px)"><path d="${d || ""}"/></svg>`;
+    }
+  });
+  await import("../dist/jura-cards.js");
+
+  const params = new URLSearchParams(location.search);
+  const lang = params.get("lang") === "de" ? "de" : "en";
+  const strength = Array.from({ length: 10 }, (_, i) => ({ name: `${i + 1}`, value: i + 1 }));
+  const products = [
+    { name: "espresso", label: "Espresso", params: [
+      { field: "strength", default: 8, items: strength }, { field: "water_ml", default: 45, min: 15, max: 80, step: 5 }] },
+    { name: "cappuccino", label: "Cappuccino", params: [
+      { field: "strength", default: 6, items: strength }, { field: "milk_foam_s", default: 14, min: 3, max: 120, step: 1 }] },
+  ];
+  const id = (domain, key) => `${domain}.jura_${key}`;
+
+  function hass(alerts, percents, opts = {}) {
+    const h = { language: lang, locale: { language: lang, time_format: "24" }, entities: {}, devices: { d: {} }, states: {}, localize: () => "" };
+    const add = (domain, key, state, attributes = {}) => {
+      h.entities[id(domain, key)] = { platform: "jura", device_id: "d", translation_key: key };
+      h.states[id(domain, key)] = { state: `${state}`, attributes };
+    };
+    const last = new Date(); last.setHours(0, 39, 0, 0);
+    add("sensor", "status", alerts[0] || "idle", { active_alerts: alerts, percents, brew_ready: !opts.off && !opts.blocked,
+      brew_blocker: opts.blocked || null, blocked_products: alerts.includes("cappu_clean_alert") ? ["cappuccino"] : [],
+      last_successful_update: opts.nodata ? null : last.toISOString() });
+    add("sensor", "machine_type", opts.nodata ? "unknown" : "Z10 (EB)");
+    Object.entries(percents).forEach(([k, v]) => add("sensor", `percent_${k}`, v));
+    add("binary_sensor", "connectivity", opts.off ? "off" : "on");
+    h.callWS = async () => ({ machines: [{ entry_id: "e", state: "loaded", device_id: "d", products,
+      entities: { status: id("sensor", "status"), connectivity: id("binary_sensor", "connectivity") } }] });
+    h.callService = () => new Promise((r) => setTimeout(r, 3000));
+    return h;
+  }
+
+  const ok = () => hass(["coffee_ready"], { cleaning: 40, descale: 20, filter_change: 60 });
+  const milk = () => hass(["cappu_clean_alert", "energy_safe"], { cleaning: 90, descale: 40 });
+  const many = () => hass(["fill_water", "cappu_rinse_alert", "cleaning_alert"], { cleaning: 100, descale: 40 }, { blocked: "fill_water" });
+  const card = (type, config, h) => {
+    const el = document.createElement(type);
+    el.setConfig(config);
+    el.hass = h;
+    return el;
+  };
+  const status = (h, config = {}) => {
+    const cell = document.createElement("div");
+    cell.className = "cell";
+    cell.appendChild(card("jura-status-card", config, h));
+    return cell;
+  };
+  const tiles = (h) => {
+    const row = document.createElement("div");
+    row.className = "cell tiles";
+    row.append(card("jura-coffee-button-card", { product: "espresso", strength: 9 }, h),
+      card("jura-coffee-button-card", { product: "cappuccino" }, h));
+    return row;
+  };
+  const column = (theme, ...items) => {
+    const div = document.createElement("div");
+    div.className = `theme ${theme}`;
+    div.append(...items);
+    document.body.appendChild(div);
+    return div;
+  };
+
+  if (params.get("layout") === "states") {
+    column("light", status(ok()), status(hass(["heating_up"], { cleaning: 40, descale: 20 })),
+      status(hass(["coffee_ready"], { cleaning: 90, descale: 40 })), status(hass(["info_descale_alert"], { cleaning: 10, descale: 90 })));
+    column("light", status(many()), status(hass(["cappu_clean_alert"], { cleaning: 90, descale: 40 }, { off: true })),
+      status(hass([], {}, { off: true, nodata: true })), status({ states: {}, entities: {}, language: lang }));
+    const narrow = column("dark", status(many()), status(ok()));
+    narrow.style.width = "277px"; // half a section: 245 px
+  } else {
+    for (const theme of ["light", "dark"]) column(theme, status(milk()), tiles(milk()), status(many()));
+  }
+</script>
+</body>
+</html>

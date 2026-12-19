@@ -1,0 +1,6 @@
+{
+  "name": "Cards for Jura Connect",
+  "filename": "jura-cards.js",
+  "homeassistant": "2024.12.0",
+  "render_readme": true
+}
