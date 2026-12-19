@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-19
+
 - New option `tap_anywhere`: the whole tile brews, not only the button. Hold the tile for the details.
 - The coffee button is now `jura-favorite-button-card`. The old name `jura-coffee-button-card` still works, but while Jura Connect ships its own copy under it, that one may be used instead.
 - Tiles no longer brew in the card editor's preview.

@@ -8,7 +8,7 @@
  * registers exactly one; the outer scope keeps VERSION out of the global one.
  */
 (function () {
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 
 /*
  * jura-favorite-button-card (also registered as jura-coffee-button-card)
