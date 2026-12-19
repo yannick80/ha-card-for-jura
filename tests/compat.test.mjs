@@ -35,7 +35,7 @@ test("loads as a classic script, twice, without leaking names", () => {
   vm.runInContext("const VERSION = 1, STRINGS = 1, ATTENTION = 1, CARD_TYPE = 1;", context);
   for (let i = 0; i < 2; i += 1) vm.runInContext(source(CARDS[0]), context, { filename: CARDS[0] });
   assert.deepEqual(Object.keys(defined).sort(), [
-    "jura-coffee-button-card", "jura-coffee-button-card-editor", "jura-status-card", "jura-status-card-editor",
+    "jura-coffee-button-card", "jura-favorite-button-card", "jura-favorite-button-card-editor", "jura-status-card", "jura-status-card-editor",
   ]);
   assert.equal(context.window.customCards.length, 2);
   assert.equal(Object.keys(context).length, before);

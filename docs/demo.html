@@ -96,8 +96,8 @@
   const tiles = (h) => {
     const row = document.createElement("div");
     row.className = "cell tiles";
-    row.append(card("jura-coffee-button-card", { product: "espresso", strength: 9 }, h),
-      card("jura-coffee-button-card", { product: "cappuccino" }, h));
+    row.append(card("jura-favorite-button-card", { product: "espresso", strength: 9 }, h),
+      card("jura-favorite-button-card", { product: "cappuccino" }, h));
     return row;
   };
   const column = (theme, ...items) => {
