@@ -1,4 +1,4 @@
-// Tests for jura-coffee-button-card, taken over from jura-connect-hass; run with
+// Tests for jura-favorite-button-card, taken over from jura-connect-hass; run with
 // `node --test tests/*.mjs`. The card is a plain browser script; it is evaluated
 // in a vm with a minimal DOM stub (no bundler, no npm deps).
 
@@ -18,6 +18,7 @@ class FakeEl {
     this.className = "";
     this.attrs = {};
     this.listeners = {};
+    this.contains = (el) => el === this;
     this.textContent = "";
     this.classList = {
       add: (c) => { this.className = `${this.className} ${c}`.trim(); },
@@ -54,8 +55,8 @@ function makeTimers() {
 
 const drain = () => new Promise((r) => setImmediate(r));
 
-function load({ haForm = true, window = {}, timers = null } = {}) {
-  const defined = {};
+function load({ haForm = true, window = {}, timers = null, predefined = {} } = {}) {
+  const defined = { ...predefined };
   const module = { exports: {} };
   const created = [];
   // Mutable so tests can make <ha-form> appear after the card loaded.
@@ -86,9 +87,10 @@ function load({ haForm = true, window = {}, timers = null } = {}) {
   };
   vm.runInNewContext(src, sandbox, { filename: "jura-cards.js" });
   return {
-    Card: defined["jura-coffee-button-card"],
-    Editor: defined["jura-coffee-button-card-editor"],
+    Card: defined["jura-favorite-button-card"],
+    Editor: defined["jura-favorite-button-card-editor"],
     api: module.exports,
+    defined,
     window: sandbox.window,
     created,
     defineHaForm,
@@ -163,7 +165,7 @@ async function rendered(config, h = hass()) {
 test("registers card + editor in the card picker, 2x2 footprint", () => {
   const { Card, Editor, window } = load();
   assert.ok(Card && Editor);
-  assert.equal(window.customCards[0].type, "jura-coffee-button-card");
+  assert.equal(window.customCards[0].type, "jura-favorite-button-card");
   const card = new Card();
   assert.equal(card.getCardSize(), 2);
   assert.deepEqual({ ...card.getGridOptions() }, { columns: 6, rows: 2, min_columns: 4, min_rows: 2, max_rows: 2 });
@@ -268,9 +270,9 @@ test("editor offers only the chosen product's parameters", () => {
   const fields = (schema) => [...schema.flatMap((s) => (s.schema ? fields(s.schema) : [s.name]))];
 
   const espresso = fields(api.editorSchema(h, [MACHINE], MACHINE, MACHINE.products[0]));
-  assert.deepEqual(espresso, ["product", "name", "icon", "strength", "water_ml", "temperature", "bypass_ml", "confirm"]);
+  assert.deepEqual(espresso, ["product", "name", "icon", "strength", "water_ml", "temperature", "bypass_ml", "tap_anywhere", "confirm"]);
   const cappu = fields(api.editorSchema(h, [MACHINE, OTHER], MACHINE, MACHINE.products[1]));
-  assert.deepEqual(cappu, ["device_id", "product", "name", "icon", "strength", "milk_foam_s", "confirm"]);
+  assert.deepEqual(cappu, ["device_id", "product", "name", "icon", "strength", "milk_foam_s", "tap_anywhere", "confirm"]);
 
   const water = api.editorSchema(h, [MACHINE], MACHINE, MACHINE.products[0])
     .find((s) => s.type === "expandable").schema.find((s) => s.name === "water_ml");
@@ -371,9 +373,9 @@ test("editor loads ha-form via the card helpers before rendering", async () => {
 });
 
 test("card picker lists the card once even if a stale entry exists", () => {
-  const window = { customCards: [{ type: "jura-coffee-button-card", name: "Jura Coffee Button" }] };
+  const window = { customCards: [{ type: "jura-favorite-button-card", name: "Jura Favorite Button" }] };
   load({ window });
-  assert.equal(window.customCards.filter((c) => c.type === "jura-coffee-button-card").length, 1);
+  assert.equal(window.customCards.filter((c) => c.type === "jura-favorite-button-card").length, 1);
 });
 
 // --- Offline handling --------------------------------------------------------
@@ -667,4 +669,99 @@ test("editor stops retrying ha-form after the cap and on disconnect", async () =
   editor2.disconnectedCallback();
   assert.equal(editor2._haFormTimer, null);
   assert.deepEqual(timers2.armed(), [], "disconnect clears the pending retry");
+});
+
+// --- tap_anywhere ------------------------------------------------------------
+
+async function tile(config, h = hass()) {
+  const timers = makeTimers();
+  const { Card } = load({ timers });
+  const card = new Card();
+  card.setConfig({ product: "espresso", ...config });
+  card.hass = h;
+  await drain();
+  const root = card.shadowRoot;
+  const on = root.querySelector("ha-card").listeners;
+  const head = root.querySelector(".head");
+  // What the browser sends for a touch on the header; the click bubbles.
+  const down = () => on.pointerdown({ target: head, clientX: 10, clientY: 10 });
+  const click = () => { head.listeners.click(); on.click(); };
+  const up = () => { on.pointerup(); click(); };
+  return { card, root, h, timers, on, down, up, infos: () => (card.events || []).filter((e) => e.type === "hass-more-info").length };
+}
+
+test("tap_anywhere: a tap on the tile brews, without opening the details", async () => {
+  const t = await tile({ tap_anywhere: true });
+  t.down(); t.up();
+  assert.equal(t.h.calls.length, 1);
+  assert.equal(t.infos(), 0);
+  t.down(); t.up(); // still brewing
+  assert.equal(t.h.calls.length, 1);
+});
+
+test("without the option the header still opens the details and never brews", async () => {
+  const t = await tile({});
+  t.down(); t.up();
+  assert.equal(t.h.calls.length, 0);
+  assert.equal(t.infos(), 1);
+});
+
+test("tap_anywhere: holding opens the details, letting go does not brew", async () => {
+  const t = await tile({ tap_anywhere: true });
+  t.down();
+  t.timers.fire();
+  assert.equal(t.infos(), 1);
+  t.up();
+  assert.equal(t.h.calls.length, 0);
+  t.down(); t.up(); // the next tap brews again
+  assert.equal(t.h.calls.length, 1);
+});
+
+test("tap_anywhere: scrolling, leaving and removing the tile cancel the hold", async () => {
+  for (const end of [(t) => t.on.pointermove({ clientX: 10, clientY: 40 }), (t) => t.on.pointercancel(), (t) => t.card.disconnectedCallback()]) {
+    const t = await tile({ tap_anywhere: true });
+    t.down(); end(t);
+    assert.deepEqual(t.timers.armed(), []);
+  }
+});
+
+test("tap_anywhere keeps the two-tap confirmation and the brew checks", async () => {
+  const t = await tile({ tap_anywhere: true, confirm: true });
+  t.down(); t.up();
+  assert.equal(t.h.calls.length, 0);
+  t.down(); t.up();
+  assert.equal(t.h.calls.length, 1);
+  const off = await tile({ tap_anywhere: true }, hass({ "binary_sensor.kaffeebert_connectivity": { state: "off", attributes: {} } }));
+  off.down(); off.up();
+  assert.equal(off.h.calls.length, 0);
+  assert.doesNotMatch(off.root.querySelector("ha-card").className, /armed/);
+});
+
+test("never brews in the card editor's preview", async () => {
+  const t = await tile({ tap_anywhere: true });
+  t.card.preview = true;
+  t.down(); t.up();
+  await t.card._onPress();
+  assert.equal(t.h.calls.length, 0);
+});
+
+test("the old name works too, with this card's editor", () => {
+  const env = load();
+  const Old = env.defined["jura-coffee-button-card"];
+  assert.ok(Old.prototype instanceof env.Card);
+  assert.equal(Old.getConfigElement().tag, "jura-favorite-button-card-editor");
+  assert.equal(env.window.customCards.some((c) => c.type === "jura-coffee-button-card"), false);
+});
+
+test("the integration's copy loaded first: the new name is still this card", () => {
+  class Bundled {}
+  const env = load({ predefined: { "jura-coffee-button-card": Bundled } });
+  assert.equal(env.defined["jura-coffee-button-card"], Bundled);
+  assert.ok(env.Card);
+});
+
+test("editor drops tap_anywhere when it is switched off", () => {
+  const { api } = load();
+  assert.deepEqual({ ...api.fromFormData({ product: "espresso", tap_anywhere: false }, MACHINE) }, { product: "espresso" });
+  assert.equal(api.fromFormData({ product: "espresso", tap_anywhere: true }, MACHINE).tap_anywhere, true);
 });

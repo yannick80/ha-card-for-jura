@@ -11,15 +11,16 @@
 const VERSION = "0.1.0";
 
 /*
- * jura-coffee-button-card
+ * jura-favorite-button-card (also registered as jura-coffee-button-card)
  * A compact (2x2) "favourite drink" button for the makefu/jura-connect-hass
  * integration: one product with your personal parameters and a Brew button.
  *
- * Moved here from jura-connect-hass (1.7.0); the element name is unchanged, so
- * existing dashboards keep working. Pick "Jura Coffee Button" in the dashboard
- * card picker and configure it in the visual editor. YAML mirrors the `jura.brew` service fields:
+ * Based on jura-coffee-button-card from jura-connect-hass (1.7.0). The old name
+ * keeps working, but while the integration ships its own copy under it, the one
+ * loaded first wins -- only the new name is sure to be this card. Pick "Jura
+ * Favorite Button" in the card picker and configure it in the visual editor. YAML mirrors the `jura.brew` service fields:
  *
- *   type: custom:jura-coffee-button-card
+ *   type: custom:jura-favorite-button-card
  *   device_id: 0123abcd...      # optional, first machine when omitted
  *   product: espresso           # product name from the machine profile
  *   name: Morning espresso      # optional, defaults to the product name
@@ -31,6 +32,7 @@ const VERSION = "0.1.0";
  *   milk_s: 12
  *   milk_foam_s: 8
  *   confirm: false              # true = tap twice to brew
+ *   tap_anywhere: false         # true = the whole tile brews, hold = details
  *
  * Product table, parameter ranges and the status / connectivity / progress
  * entities come from the integration's `jura/machines` websocket command, so
@@ -41,8 +43,13 @@ const VERSION = "0.1.0";
 // Wall Display) loads cards as classic scripts that share one global scope,
 // where both Jura cards' top-level names (ATTENTION, statusMood, …) collide.
 (function () {
-  const CARD_TYPE = "jura-coffee-button-card";
-  const EDITOR_TYPE = "jura-coffee-button-card-editor";
+  const CARD_TYPE = "jura-favorite-button-card";
+  const EDITOR_TYPE = "jura-favorite-button-card-editor";
+  const LEGACY_TYPE = "jura-coffee-button-card";
+
+  // tap_anywhere: press this long for the details; moving further is a scroll.
+  const HOLD_MS = 500;
+  const HOLD_MOVE_PX = 10;
 
   // Order = display order in the summary line and the editor.
   const PARAM_FIELDS = ["strength", "water_ml", "temperature", "grinder_ratio", "milk_s", "milk_foam_s", "bypass_ml"];
@@ -88,6 +95,8 @@ const VERSION = "0.1.0";
       name: "Name",
       icon: "Icon",
       confirm_label: "Tap twice to brew",
+      tap_anywhere: "Tap anywhere on the tile to brew",
+      tap_anywhere_hint: "Hold the tile for the details",
       params: "Personal parameters",
       factory_default: "Factory default",
       default_hint: "Empty = factory default",
@@ -123,6 +132,8 @@ const VERSION = "0.1.0";
       name: "Name",
       icon: "Symbol",
       confirm_label: "Zum Brühen zweimal tippen",
+      tap_anywhere: "Ganze Kachel brüht beim Antippen",
+      tap_anywhere_hint: "Für Details lange drücken",
       params: "Persönliche Parameter",
       factory_default: "Standard",
       default_hint: "Leer = Werkseinstellung",
@@ -407,6 +418,7 @@ const VERSION = "0.1.0";
       this._retryTimer = null;
       clearTimeout(this._phaseTimer);
       this._phaseTimer = null;
+      this._cancelHold();
     }
 
     connectedCallback() {
@@ -512,6 +524,15 @@ const VERSION = "0.1.0";
           ha-card.error button { background: var(--error-color, #f44336); }
           ha-card.done button { background: var(--success-color, #43a047); }
           ha-card.brewing button { cursor: progress; }
+          ha-card.anywhere {
+            touch-action: manipulation;
+            -webkit-user-select: none; user-select: none;
+            -webkit-touch-callout: none;
+            transition: transform 0.1s;
+          }
+          ha-card.anywhere.armed { cursor: pointer; }
+          ha-card.anywhere.armed:active { transform: scale(0.98); }
+          ha-card.anywhere.armed:active button { filter: brightness(1.15); }
           ha-card.brewing button:disabled { opacity: 1; }
         </style>
         <ha-card>
@@ -546,10 +567,50 @@ const VERSION = "0.1.0";
         this._onPress();
       });
       const moreInfo = () => this._moreInfo();
-      this._els.head.addEventListener("click", moreInfo);
+      this._els.head.addEventListener("click", () => {
+        if (!this._config.tap_anywhere) moreInfo(); // else the tile handles it
+      });
       this._els.head.addEventListener("keydown", (ev) => {
         if (ev.key === "Enter" || ev.key === " ") moreInfo();
       });
+      this._listenAnywhere();
+    }
+
+    // tap_anywhere: a tap on the tile outside the button brews, holding it
+    // opens the details. The button stops its own click, so never both.
+    _listenAnywhere() {
+      const card = this._els.card;
+      const onButton = (ev) => this._els.button.contains(ev.target);
+      card.addEventListener("click", () => {
+        const held = this._held;
+        this._held = false;
+        if (this._config.tap_anywhere && !held) this._onPress();
+      });
+      card.addEventListener("pointerdown", (ev) => {
+        this._cancelHold();
+        this._held = false;
+        if (!this._config.tap_anywhere || onButton(ev)) return;
+        this._holdStart = { x: ev.clientX, y: ev.clientY };
+        this._holdTimer = setTimeout(() => {
+          this._held = true; // the click that follows must not brew
+          this._moreInfo();
+        }, HOLD_MS);
+      });
+      card.addEventListener("pointermove", (ev) => {
+        const from = this._holdStart;
+        if (from && Math.abs(ev.clientX - from.x) + Math.abs(ev.clientY - from.y) > HOLD_MOVE_PX) this._cancelHold();
+      });
+      ["pointerup", "pointercancel", "pointerleave"].forEach((type) => card.addEventListener(type, () => this._cancelHold()));
+      // Android's own long-press menu would cancel the hold.
+      card.addEventListener("contextmenu", (ev) => {
+        if (this._config.tap_anywhere) ev.preventDefault();
+      });
+    }
+
+    _cancelHold() {
+      clearTimeout(this._holdTimer);
+      this._holdTimer = null;
+      this._holdStart = null;
     }
 
     _context() {
@@ -582,6 +643,8 @@ const VERSION = "0.1.0";
     }
 
     async _onPress() {
+      // Home Assistant sets `preview` in the card editor and in edit mode.
+      if (this.preview) return;
       const { machine, product } = this._context();
       if (!machine || !product || this._phase === "brewing" || this._isOffline(machine)) return;
       if (!brewState(this._hass, machine, product).ready) return;
@@ -617,7 +680,7 @@ const VERSION = "0.1.0";
         this._renderUnsafe();
       } catch (err) {
         // eslint-disable-next-line no-console
-        console.error("jura-coffee-button-card render failed", err);
+        console.error(`${CARD_TYPE} render failed`, err);
         if (!this._els) return;
         this._els.sub.textContent = (err && err.message) || String(err);
         this._els.sub.classList.add("attention");
@@ -633,7 +696,11 @@ const VERSION = "0.1.0";
       const { machine, product } = this._context();
       const phase = this._phase;
 
-      els.card.className = phase === "idle" ? "" : phase;
+      const look = (armed) => {
+        els.card.className = [phase === "idle" ? "" : phase, this._config.tap_anywhere ? "anywhere" : "", armed ? "armed" : ""]
+          .filter(Boolean).join(" ");
+      };
+      look(false);
       els.fill.style.width = "0";
       els.btnIcon.setAttribute("icon", "mdi:coffee");
       els.sub.classList.remove("attention");
@@ -708,6 +775,7 @@ const VERSION = "0.1.0";
       }
       els.label.textContent = label;
       els.button.disabled = offline || notReady || phase === "brewing";
+      look(!els.button.disabled);
     }
   }
 
@@ -772,6 +840,7 @@ const VERSION = "0.1.0";
       }
       schema.push({ type: "expandable", name: "", flatten: true, title: t.params, icon: "mdi:tune", expanded: true, schema: params });
     }
+    schema.push({ name: "tap_anywhere", selector: { boolean: {} } });
     schema.push({ name: "confirm", selector: { boolean: {} } });
     return schema;
   }
@@ -797,6 +866,7 @@ const VERSION = "0.1.0";
     }
     for (const key of ["name", "icon", "device_id"]) if (!config[key]) delete config[key];
     if (!config.confirm) delete config.confirm;
+    if (!config.tap_anywhere) delete config.tap_anywhere;
     return config;
   }
 
@@ -905,7 +975,10 @@ const VERSION = "0.1.0";
       if (!this._form) {
         this._form = document.createElement("ha-form");
         this._form.computeLabel = (s) => t[s.name === "confirm" ? "confirm_label" : s.name] || s.title || s.name;
-        this._form.computeHelper = (s) => (PARAM_FIELDS.includes(s.name) ? this._defaultHint(s.name) : undefined);
+        this._form.computeHelper = (s) => {
+          if (s.name === "tap_anywhere") return t.tap_anywhere_hint;
+          return PARAM_FIELDS.includes(s.name) ? this._defaultHint(s.name) : undefined;
+        };
         this._form.addEventListener("value-changed", (ev) => this._onChange(ev.detail.value));
         this.appendChild(this._form);
       }
@@ -943,13 +1016,16 @@ const VERSION = "0.1.0";
     // module plus a leftover manual dashboard resource or import()).
     if (!window.customCards.some((c) => c.type === CARD_TYPE)) window.customCards.push({
       type: CARD_TYPE,
-      name: "Jura Coffee Button",
+      name: "Jura Favorite Button",
       description: "Your favourite JURA drink with personal parameters and a Brew button, in a compact 2x2 tile.",
       preview: true,
-      documentationURL: "https://github.com/yannick80/ha-card-for-jura#jura-coffee-button",
+      documentationURL: "https://github.com/yannick80/ha-card-for-jura#jura-favorite-button",
     });
-    // eslint-disable-next-line no-console
-    console.info("%c JURA-COFFEE-BUTTON-CARD ", "background:#8b5a3c;color:#fff;border-radius:3px", "loaded");
+  }
+  // Own class: a constructor can be registered only once. Not in the picker,
+  // and it opens the editor above, never the integration's.
+  if (!customElements.get(LEGACY_TYPE)) {
+    customElements.define(LEGACY_TYPE, class extends JuraCoffeeButtonCard {});
   }
 
   // Test hook (node --test); harmless in the browser.

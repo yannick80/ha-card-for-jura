@@ -3,9 +3,9 @@
 Two Home Assistant dashboard cards for JURA coffee machines connected through [Jura Connect](https://github.com/makefu/jura-connect-hass):
 
 - **[Jura Status](#jura-status)** – what the machine needs: clean the milk system, descale, fill water, empty the grounds, and how far away the next service is.
-- **[Jura Coffee Button](#jura-coffee-button)** – one favourite drink with your own strength, water and milk, and a Brew button.
+- **[Jura Favorite Button](#jura-favorite-button)** – one favourite drink with your own strength, water and milk, and a Brew button.
 
-![Status card and coffee buttons in light and dark theme](docs/preview.png)
+![Status card and favorite buttons in light and dark theme](docs/preview.png)
 
 <details>
 <summary>German interface (Deutsch)</summary>
@@ -19,7 +19,7 @@ Both follow your Home Assistant language (English, German), have a visual editor
 ## Before you start
 
 - Home Assistant 2024.12 or newer.
-- The integration [Jura Connect](https://github.com/makefu/jura-connect-hass), with your machine set up. The coffee button needs 1.5.0 or newer.
+- The integration [Jura Connect](https://github.com/makefu/jura-connect-hass), with your machine set up. The favorite button needs 1.5.0 or newer.
 
 <!-- ha-marketplace:exclude-start -->
 ## Installation
@@ -75,24 +75,27 @@ That is all it needs. The card finds the machine's entities by itself, also when
 
 Tap a row or a bar for Home Assistant's own dialog with the history.
 
-## Jura Coffee Button
+## Jura Favorite Button
 
 ```yaml
-type: custom:jura-coffee-button-card
+type: custom:jura-favorite-button-card
 product: espresso        # required, product name from the machine profile
 name: Morning espresso   # optional
 icon: mdi:coffee         # optional
 strength: 9              # optional, as are water_ml, temperature, grinder_ratio,
 water_ml: 40             #   milk_s, milk_foam_s and bypass_ml
 confirm: false           # true = tap twice to brew
+tap_anywhere: false      # true = the whole tile brews, not only the button
 # device_id: …           # which machine, if you have several
 ```
 
 The editor offers only the drinks and parameters your machine really has. Whatever you leave empty brews with the factory setting. The button is disabled while the machine is off, heating up or blocks that drink, and says why.
 
-### Already using it from the integration?
+**Tap anywhere.** With `tap_anywhere: true` you don't have to hit the button, handy on a wall display. The details, normally a tap on the upper part, then open when you hold the tile. If that brews by accident, add `confirm: true`: the first tap arms, the second one brews.
 
-This card was first part of Jura Connect, which still ships it (as of 1.7.0). The name is the same, so your dashboards need no change, and having both installed does no harm: the browser uses the one that loads first.
+### Coming from `jura-coffee-button-card`?
+
+This card was first part of Jura Connect, which still ships it under that name (as of 1.7.0). The old name works here too, but with both installed the browser uses whichever loads first, and the integration's copy does not know `tap_anywhere`. Change the type to `custom:jura-favorite-button-card` to be sure; all other options stay the same.
 
 ## Appearance
 
@@ -104,4 +107,4 @@ One file without a build step: `dist/jura-cards.js`. Tests: `node --test tests/*
 
 ## Credits and license
 
-MIT License, see [LICENSE](LICENSE). The coffee button comes from [jura-connect-hass](https://github.com/makefu/jura-connect-hass) by Felix Richter (makefu) and contributors, who also make the integration itself. Not affiliated with JURA Elektroapparate AG.
+MIT License, see [LICENSE](LICENSE). The favorite button is based on the coffee button card from [jura-connect-hass](https://github.com/makefu/jura-connect-hass) by Felix Richter (makefu) and contributors, who also make the integration itself. Not affiliated with JURA Elektroapparate AG.
